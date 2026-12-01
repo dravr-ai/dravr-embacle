@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.48.2] — 2026-12-01
+
+### Fixed
+
+- fix(copilot-sdk): a runtime that times out is replaced for the next turn
+
+### Other
+
+- chore(deps): bump dravr-tronc 8.3.0 -> 8.4.0
+- chore(deps): bump dravr-tronc 8.1.0 -> 8.3.0
+
+
 ## [0.48.1] — 2026-11-26
 
 ### Fixed
