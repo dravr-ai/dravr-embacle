@@ -236,7 +236,15 @@ impl Inner {
         if self.config.provider.is_some() {
             return Ok(model);
         }
-        let catalogue = client.list_models().await.map_err(|e| map_sdk_error(&e))?;
+        let catalogue = time::timeout(self.config.session_timeout, client.list_models())
+            .await
+            .map_err(|_| {
+                RunnerError::timeout(format!(
+                    "{SERVICE}: models.list exceeded {:?}",
+                    self.config.session_timeout
+                ))
+            })?
+            .map_err(|e| map_sdk_error(&e))?;
         if catalogue.iter().any(|m| m.id == model) {
             Ok(model)
         } else {
@@ -252,9 +260,18 @@ impl Inner {
     ) -> Result<HeadlessToolResponse, RunnerError> {
         let started = Instant::now();
         let client = self.client().await?;
-        let model = self
+        let model = match self
             .validated_model(&client, request.model.as_deref())
-            .await?;
+            .await
+        {
+            Ok(model) => model,
+            Err(e) => {
+                if e.kind == ErrorKind::Timeout {
+                    self.discard(&client).await;
+                }
+                return Err(e);
+            }
+        };
 
         // A scratch directory per turn: the runtime reads instruction files
         // and MCP config from its working directory, and nothing of the
@@ -282,6 +299,9 @@ impl Inner {
                 return Err(map_sdk_error(&e));
             }
             Err(_) => {
+                // A runtime that cannot open a session in time is wedged, not
+                // slow: keeping it would cost every later turn the same wait.
+                self.discard(&client).await;
                 return Err(RunnerError::timeout(format!(
                     "{SERVICE}: session.create exceeded {:?}",
                     self.config.session_timeout
@@ -308,10 +328,22 @@ impl Inner {
             Ok(Ok(acc)) => Ok(acc.finish(model)),
             Ok(Err(e)) => Err(naming_model(e, &model)),
             Err(_) => {
-                // The session stays usable after `abort`, but this one is
-                // over; the disconnect below releases it.
-                if let Err(e) = session.abort().await {
-                    debug!(error = %e, "{SERVICE}: abort after prompt timeout");
+                // A slow model answers `abort` and the runtime stays usable;
+                // the disconnect below releases this session. A runtime that
+                // cannot even answer `abort` in time is wedged, and is
+                // discarded so the next turn starts a fresh one.
+                match time::timeout(self.config.session_timeout, session.abort()).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
+                        debug!(error = %e, "{SERVICE}: abort after prompt timeout");
+                        if e.is_transport_failure() {
+                            self.discard(&client).await;
+                        }
+                    }
+                    Err(_) => {
+                        warn!("{SERVICE}: abort after prompt timeout did not answer; discarding the runtime");
+                        self.discard(&client).await;
+                    }
                 }
                 Err(RunnerError::timeout(format!(
                     "{SERVICE}: turn exceeded {:?}",
@@ -891,8 +923,12 @@ impl LlmProvider for CopilotSdkRunner {
 mod tests {
     use super::*;
     use crate::types::McpHeader;
+    #[cfg(unix)]
+    use crate::types::MessageRole;
     use serde_json::json;
     use std::iter;
+    #[cfg(unix)]
+    use std::time::Duration;
 
     /// `PermissionDecision` is not exported by the SDK, so the decision is
     /// read off its `Debug` form.
@@ -910,11 +946,140 @@ mod tests {
         serde_json::from_value(envelope).unwrap_or_else(|e| unreachable!("test event: {e}"))
     }
 
+    /// A stand-in runtime: answers the start handshake, then never answers
+    /// `hang_on`, as a wedged runtime would. Each start appends a line to
+    /// `starts`, so a test can count how many runtimes a runner launched.
+    #[cfg(unix)]
+    fn wedged_runtime(dir: &Path, hang_on: &[&str]) -> PathBuf {
+        let starts = dir.join("starts");
+        let hang: Vec<String> = hang_on.iter().map(|m| format!("{m:?}")).collect();
+        let script = format!(
+            r#"#!{python}
+import json, sys
+open({starts:?}, "a").write("start\n")
+HANG = {{{hang}}}
+inp, out = sys.stdin.buffer, sys.stdout.buffer
+def send(msg):
+    body = json.dumps(msg).encode()
+    out.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    out.flush()
+while True:
+    length = None
+    while True:
+        line = inp.readline()
+        if not line:
+            sys.exit(0)
+        line = line.strip()
+        if not line:
+            break
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":")[1])
+    msg = json.loads(inp.read(length))
+    if "id" not in msg:
+        continue
+    method = msg.get("method")
+    if method in HANG:
+        continue
+    if method == "connect":
+        send({{"jsonrpc": "2.0", "id": msg["id"], "error": {{"code": -32601, "message": "no connect"}}}})
+    elif method == "ping":
+        send({{"jsonrpc": "2.0", "id": msg["id"], "result": {{"message": "", "timestamp": "", "protocolVersion": 3}}}})
+    else:
+        send({{"jsonrpc": "2.0", "id": msg["id"], "result": {{}}}})
+"#,
+            python = python3().display(),
+            starts = starts.display().to_string(),
+            hang = hang.join(", "),
+        );
+        let path = dir.join("wedged-copilot-runtime");
+        fs::write(&path, script).unwrap_or_else(|e| unreachable!("write runtime: {e}"));
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                .unwrap_or_else(|e| unreachable!("chmod runtime: {e}"));
+        }
+        path
+    }
+
+    /// The `python3` on this process's `PATH`, by absolute path: the
+    /// runner hands its child a filtered environment, so the stand-in's
+    /// shebang cannot rely on `env` finding it, and `/usr/bin/python3` is a
+    /// stub on some macOS images.
+    #[cfg(unix)]
+    fn python3() -> PathBuf {
+        env::var_os("PATH")
+            .and_then(|path| {
+                env::split_paths(&path)
+                    .map(|dir| dir.join("python3"))
+                    .find(|candidate| candidate.is_file())
+            })
+            .unwrap_or_else(|| unreachable!("python3 on PATH runs the stand-in runtime"))
+    }
+
+    #[cfg(unix)]
+    fn starts(dir: &Path) -> usize {
+        fs::read_to_string(dir.join("starts")).map_or(0, |s| s.lines().count())
+    }
+
+    #[cfg(unix)]
+    fn hello() -> ChatRequest {
+        ChatRequest::new(vec![ChatMessage::new(MessageRole::User, "hello")])
+    }
+
+    /// Runs two turns against a runtime that never answers `hang_on`, and
+    /// returns how many runtimes the runner started for them.
+    #[cfg(unix)]
+    async fn runtimes_started_for_two_wedged_turns(
+        hang_on: &[&str],
+        provider: Option<CopilotSdkProvider>,
+    ) -> usize {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| unreachable!("tempdir: {e}"));
+        let runner = CopilotSdkRunner::with_config(CopilotSdkConfig {
+            runtime_path: Some(wedged_runtime(dir.path(), hang_on)),
+            base_directory: dir.path().to_path_buf(),
+            provider,
+            session_timeout: Duration::from_millis(500),
+            prompt_timeout: Duration::from_millis(500),
+            ..CopilotSdkConfig::default()
+        });
+        for _ in 0..2 {
+            let Err(error) = runner.complete(&hello()).await else {
+                unreachable!("a wedged runtime cannot answer a turn");
+            };
+            assert_eq!(error.kind, ErrorKind::Timeout, "{error}");
+        }
+        starts(dir.path())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_runtime_that_never_lists_its_models_is_replaced_for_the_next_turn() {
+        assert_eq!(
+            runtimes_started_for_two_wedged_turns(&["models.list"], None).await,
+            2
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_runtime_that_never_opens_a_session_is_replaced_for_the_next_turn() {
+        let provider = CopilotSdkProvider {
+            base_url: "http://127.0.0.1:9/v1".to_owned(),
+            provider_type: None,
+            api_key: None,
+            max_prompt_tokens: None,
+        };
+        assert_eq!(
+            runtimes_started_for_two_wedged_turns(&["session.create"], Some(provider)).await,
+            2
+        );
+    }
     /// The SDK can launch the runtime child at all. Since 1.0.16 it compiles
     /// `Client::start` to an `InvalidConfig` error unless its `runtime`
     /// feature is on, which builds and type-checks exactly like the real
     /// thing; a runtime path that does not exist must therefore fail as a
     /// launch failure, never as that configuration error.
+
     #[tokio::test]
     async fn client_start_launches_the_runtime_rather_than_refusing_the_build() {
         let base = tempfile::tempdir().unwrap_or_else(|e| unreachable!("tempdir: {e}"));
