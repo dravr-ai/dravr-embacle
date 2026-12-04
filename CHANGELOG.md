@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.48.3] — 2026-12-04
+
+### Fixed
+
+- fix(package): keep the build-config submodule out of the crate
+- fix(deps): run cargo deny on every push and weekly
+
+### Other
+
+- chore(deps): bump dravr-tronc 8.4.0 -> 8.5.1
+
+
 ## [0.48.2] — 2026-12-01
 
 ### Fixed
