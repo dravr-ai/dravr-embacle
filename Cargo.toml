@@ -17,7 +17,7 @@ documentation = "https://docs.rs/embacle"
 keywords = ["llm", "cli", "ai", "mcp", "openai"]
 categories = ["command-line-utilities", "api-bindings"]
 readme = "README.md"
-exclude = [".claude/", ".githooks/", ".github/", "scripts/", "AGENTS.md", "crates/"]
+exclude = [".build/", ".claude/", ".githooks/", ".github/", "scripts/", "AGENTS.md", "crates/"]
 
 # ============================================================================
 # Build Profiles
