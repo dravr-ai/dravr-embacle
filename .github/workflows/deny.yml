@@ -1,0 +1,20 @@
+# ABOUTME: cargo deny on every push and weekly: advisories, bans, licenses, sources, review dates
+# ABOUTME: The job is dravr-build-config's shared deny.yml against its shared deny.toml (this repo has no exceptions)
+name: deny
+
+on:
+  push:
+    branches: ["main", "debug/**", "feature/**", "features/**", "fix/**", "claude/**", "copilot/**"]
+  pull_request:
+    branches: [main]
+  # An advisory published against an unchanged lockfile reaches no push.
+  schedule:
+    - cron: '23 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    uses: dravr-ai/dravr-build-config/.github/workflows/deny.yml@main
