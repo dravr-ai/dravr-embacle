@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.49.0] — 2026-12-09
+
+### Other
+
+- chore(deps): bump dravr-tronc 8.9.0 -> 9.0.0
+- chore(deps): bump dravr-tronc 8.8.0 -> 8.9.0
+- chore(deps): bump dravr-tronc 8.7.0 -> 8.8.0
+- chore(deps): bump dravr-tronc 8.6.0 -> 8.7.0
+- chore(deps): bump dravr-tronc 8.5.1 -> 8.6.0
+
+
 ## [0.48.3] — 2026-12-04
 
 ### Fixed
