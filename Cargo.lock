@@ -817,9 +817,9 @@ dependencies = [
 
 [[package]]
 name = "dravr-tronc"
-version = "8.9.0"
+version = "9.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "728af5b09982a5d6dc8afbc2a539ababbff49362462da993eb289830af7f34be"
+checksum = "bb4dd567a22f958156efa9a2675ad8861a4f4b0ebf5dd994c744a8317c6066ad"
 dependencies = [
  "async-trait",
  "axum",
