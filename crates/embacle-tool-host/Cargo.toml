@@ -18,7 +18,7 @@ categories = ["development-tools"]
 
 [dependencies]
 embacle = { path = "../..", version = "0.49.0" }
-dravr-tronc = "9.1.0"
+dravr-tronc = "9.2.0"
 async-trait = "0.1"
 axum = "0.8"
 rand = "0.10"
