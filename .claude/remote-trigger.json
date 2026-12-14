@@ -53,8 +53,8 @@
     "run_prefix": "CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_BUILD_WARNINGS=deny",
     "default_command": "scripts/ci/pre-push-validate.sh",
     "default_label": "satellite-gate",
-    "patch_command": ".build/validation/satellite-remote-verdict.sh patch",
-    "sent_command": ".build/validation/satellite-remote-verdict.sh sent",
+    "patch_command": ".build/validation/remote-verdict.sh patch",
+    "sent_command": ".build/validation/remote-verdict.sh sent",
     "fallback": "push a feature/* or claude/* branch and read its CI",
     "clean_keep": "target"
   }

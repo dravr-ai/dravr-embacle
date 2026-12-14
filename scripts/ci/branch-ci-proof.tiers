@@ -1,0 +1,7 @@
+# The branch-CI proof table read by .build/validation/branch-ci-proof.sh: one requirement per line,
+# tab-separated "<tier> <workflow file> <job> <step>", names as the GitHub API reports them.
+# Tier gate stands in for the pre-push gate's clippy and tests once branch CI is green on the tree.
+# .build/validation/branch-ci-proof-table.sh checks every row against the workflows, in CI.
+gate	ci.yml	Clippy	Run cargo clippy --workspace --all-targets --all-features --quiet
+gate	ci.yml	Tests (Linux)	Run cargo test --workspace
+gate	ci.yml	Tests (Linux)	HTTP API provider tests
