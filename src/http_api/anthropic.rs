@@ -52,6 +52,16 @@
 //! - A forced `tool_choice` (`Required`, `Specific`) is sent as `any` /
 //!   `tool`, except to the models that reject it (Opus 5.5, Sonnet 5.5,
 //!   Fable 5.1, Mythos 5.1), which get `auto`.
+//! - `ResponseFormat::JsonSchema` is sent as `output_config.format`
+//!   (`{"type": "json_schema", "schema": …}`), so the API constrains the reply
+//!   to the schema; only a `refusal` or `max_tokens` stop can return text that
+//!   does not match it. The schema must be one the API compiles: every object
+//!   `additionalProperties: false`, no numeric or length bounds. It is left off for the models not
+//!   documented as taking structured outputs (Claude 3, Sonnet 4.0–4.5,
+//!   Opus 4.0–4.1), and a provider whose default model is one of them does not
+//!   advertise `RESPONSE_FORMAT`. The API has no schema-less JSON mode, so
+//!   `JsonObject` and `Text` send nothing; a dropped `JsonObject` or
+//!   `JsonSchema` is logged as a warning.
 //!
 //! ## Sampling parameters
 //!
@@ -283,8 +293,8 @@ use super::client::{self, with_retries, AttemptError, HttpRetryConfig, DEFAULT_T
 use super::sse::{create_sse_stream, SseEvent, SseParser};
 use crate::types::{
     anthropic_reports_spend_limit, anthropic_reports_spent_credit, ChatMessage, ChatRequest,
-    ChatResponse, ChatStream, ErrorKind, LlmCapabilities, LlmProvider, MessageRole, RunnerError,
-    StreamChunk, TokenUsage, ToolCallRequest, ToolChoice, ToolDefinition, ToolStream,
+    ChatResponse, ChatStream, ErrorKind, LlmCapabilities, LlmProvider, MessageRole, ResponseFormat,
+    RunnerError, StreamChunk, TokenUsage, ToolCallRequest, ToolChoice, ToolDefinition, ToolStream,
     ToolStreamEvent,
 };
 use crate::vendor_log::ResponseMeta;
@@ -390,6 +400,19 @@ const TOOL_SEARCH_TYPE: &str = "tool_search_tool_regex_20251119";
 
 /// The name the search tool is declared and called under
 const TOOL_SEARCH_NAME: &str = "tool_search_tool_regex";
+
+/// Model-id prefixes not documented as taking structured outputs, where
+/// `output_config.format` could be a 400: they get the request without it.
+/// (`-4-2` is the dated `-4-20250514` id.)
+const PRE_STRUCTURED_OUTPUT_MODEL_PREFIXES: &[&str] = &[
+    "claude-3",
+    "claude-sonnet-4-0",
+    "claude-sonnet-4-2",
+    "claude-sonnet-4-5",
+    "claude-opus-4-0",
+    "claude-opus-4-1",
+    "claude-opus-4-2",
+];
 
 /// Model-id prefixes that take `effort` but not adaptive thinking
 const PRE_ADAPTIVE_MODEL_PREFIXES: &[&str] = &["claude-opus-4-5"];
@@ -963,7 +986,17 @@ enum WireThinking {
 /// `output_config`
 #[derive(Debug, Serialize)]
 struct OutputConfig {
-    effort: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effort: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<WireFormat>,
+}
+
+/// `output_config.format`
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum WireFormat {
+    JsonSchema { schema: Value },
 }
 
 // ============================================================================
@@ -1166,21 +1199,46 @@ fn has_prefix(model: &str, prefixes: &[&str]) -> bool {
     prefixes.iter().any(|p| model.starts_with(p))
 }
 
-/// The `output_config.effort` `model` takes from `config`: none for a model
-/// that predates the parameter.
-fn wire_effort(config: &AnthropicConfig, model: &str) -> Option<OutputConfig> {
-    let effort = config.effort?;
-    if has_prefix(model, PRE_EFFORT_MODEL_PREFIXES) {
-        debug!(
-            model,
-            effort = effort.as_str(),
-            "omitting output_config.effort: the model predates it"
-        );
-        return None;
-    }
-    Some(OutputConfig {
-        effort: effort.as_str(),
-    })
+/// The `output_config` `model` takes: the effort from `config` and the
+/// response schema from `format`, each left off where the model predates it;
+/// none when neither remains.
+fn wire_output_config(
+    config: &AnthropicConfig,
+    format: Option<&ResponseFormat>,
+    model: &str,
+) -> Option<OutputConfig> {
+    let effort = config.effort.and_then(|effort| {
+        if has_prefix(model, PRE_EFFORT_MODEL_PREFIXES) {
+            debug!(
+                model,
+                effort = effort.as_str(),
+                "omitting output_config.effort: the model predates it"
+            );
+            return None;
+        }
+        Some(effort.as_str())
+    });
+    let format = match format {
+        Some(ResponseFormat::JsonSchema { schema, .. }) => {
+            if has_prefix(model, PRE_STRUCTURED_OUTPUT_MODEL_PREFIXES) {
+                warn!(
+                    model,
+                    "omitting output_config.format: the model predates structured outputs"
+                );
+                None
+            } else {
+                Some(WireFormat::JsonSchema {
+                    schema: schema.clone(),
+                })
+            }
+        }
+        Some(ResponseFormat::JsonObject) => {
+            warn!("omitting response_format json_object: the API has no schema-less JSON mode");
+            None
+        }
+        Some(ResponseFormat::Text) | None => None,
+    };
+    (effort.is_some() || format.is_some()).then_some(OutputConfig { effort, format })
 }
 
 /// The `thinking` field `model` takes from `config`, gated on what the model
@@ -1655,8 +1713,7 @@ fn build_body(config: &AnthropicConfig, request: &ChatRequest, stream: bool) -> 
     let mut tools = request
         .tools
         .as_deref()
-        .map(|tools| convert_tools(tools, &model, forced, prefix_marker))
-        .unwrap_or_default();
+        .map_or_default(|tools| convert_tools(tools, &model, forced, prefix_marker));
     let searching = tools
         .first()
         .is_some_and(|tool| tool.kind == Some(TOOL_SEARCH_TYPE));
@@ -1690,7 +1747,7 @@ fn build_body(config: &AnthropicConfig, request: &ChatRequest, stream: bool) -> 
         top_p,
         stop_sequences,
         thinking: wire_thinking(config, &model),
-        output_config: wire_effort(config, &model),
+        output_config: wire_output_config(config, request.response_format.as_ref(), &model),
         cache_control: EPHEMERAL,
         stream,
         model,
@@ -2577,6 +2634,11 @@ impl LlmProvider for AnthropicProvider {
             | LlmCapabilities::VISION
             | LlmCapabilities::MAX_TOKENS
             | LlmCapabilities::STOP_SEQUENCES;
+        let base = if has_prefix(&self.config.model, PRE_STRUCTURED_OUTPUT_MODEL_PREFIXES) {
+            base
+        } else {
+            base | LlmCapabilities::RESPONSE_FORMAT
+        };
         if accepts_sampling(&self.config.model) {
             base | LlmCapabilities::TEMPERATURE | LlmCapabilities::TOP_P
         } else {
@@ -3609,6 +3671,72 @@ mod tests {
         let opus_4_6 = body_for(&adaptive_low, "claude-opus-4-6");
         assert_eq!(opus_4_6["thinking"], json!({"type": "adaptive"}));
         assert_eq!(opus_4_6["output_config"], json!({"effort": "low"}));
+    }
+
+    #[test]
+    fn a_json_schema_response_format_is_sent_as_output_config_format() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"verdict": {"type": "string", "enum": ["supported", "contradicted"]}},
+            "required": ["verdict"],
+            "additionalProperties": false
+        });
+        let asking = |model: &str, format: ResponseFormat| {
+            ChatRequest::new(vec![ChatMessage::user("hi")])
+                .with_model(model)
+                .with_response_format(format)
+        };
+        let json_schema = || ResponseFormat::JsonSchema {
+            name: "verdict".to_owned(),
+            schema: schema.clone(),
+        };
+
+        let plain = AnthropicConfig::new("k");
+        let body = body_json(&plain, &asking("claude-sonnet-5-5", json_schema()));
+        assert_eq!(
+            body["output_config"],
+            json!({"format": {"type": "json_schema", "schema": schema}}),
+            "the schema travels as output_config.format, with no effort when none is configured"
+        );
+
+        let low = AnthropicConfig::new("k").with_effort(AnthropicEffort::Low);
+        let body = body_json(&low, &asking("claude-haiku-5-5", json_schema()));
+        assert_eq!(
+            body["output_config"],
+            json!({"effort": "low", "format": {"type": "json_schema", "schema": schema}}),
+            "effort and format share one output_config"
+        );
+
+        for legacy in [
+            "claude-3-5-haiku-latest",
+            "claude-sonnet-4-20250514",
+            "claude-opus-4-0",
+        ] {
+            let body = body_json(&plain, &asking(legacy, json_schema()));
+            assert!(
+                body.get("output_config").is_none(),
+                "{legacy} predates structured outputs: format would be a 400"
+            );
+        }
+
+        for format in [ResponseFormat::JsonObject, ResponseFormat::Text] {
+            let body = body_json(&plain, &asking("claude-sonnet-5-5", format));
+            assert!(
+                body.get("output_config").is_none(),
+                "the API has no schema-less JSON mode: nothing is sent"
+            );
+        }
+
+        let provider = AnthropicProvider::with_client(plain, reqwest::Client::new());
+        assert!(
+            provider.capabilities().supports_response_format(),
+            "a model that takes output_config.format advertises RESPONSE_FORMAT"
+        );
+        let legacy_provider = provider.with_default_model("claude-opus-4-1");
+        assert!(
+            !legacy_provider.capabilities().supports_response_format(),
+            "a default model that would drop the schema must not advertise RESPONSE_FORMAT"
+        );
     }
 
     #[test]

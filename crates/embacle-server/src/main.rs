@@ -68,7 +68,7 @@ struct Cli {
 #[cfg(feature = "mcp-tools")]
 async fn build_server_tools(config: Option<&embacle::EmbacleConfig>) -> Option<ServerTools> {
     let mut servers: Vec<embacle::McpServerConfig> =
-        config.map(|c| c.mcp_servers.clone()).unwrap_or_default();
+        config.map_or_default(|c| c.mcp_servers.clone());
 
     if let Ok(json) = env::var("EMBACLE_MCP_SERVERS") {
         match serde_json::from_str::<Vec<embacle::McpServerConfig>>(&json) {

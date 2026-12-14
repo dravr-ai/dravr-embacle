@@ -113,7 +113,7 @@ pub async fn request_structured_output(
                     "structured output: failed to parse JSON from response"
                 );
                 if attempt < structured_request.max_retries {
-                    messages.push(ChatMessage::assistant(response.content.clone()));
+                    messages.push(ChatMessage::assistant(response.content));
                     messages.push(ChatMessage::user(format!(
                         "Your response was not valid JSON: {parse_err}. \
                          Please respond with ONLY a valid JSON object matching the schema."
@@ -138,7 +138,7 @@ pub async fn request_structured_output(
 
         if attempt < structured_request.max_retries {
             let error_feedback: Vec<String> = errors.iter().map(ToString::to_string).collect();
-            messages.push(ChatMessage::assistant(response.content.clone()));
+            messages.push(ChatMessage::assistant(response.content));
             messages.push(ChatMessage::user(format!(
                 "Your JSON response had validation errors:\n- {}\n\
                  Please fix these and respond with ONLY a valid JSON object.",

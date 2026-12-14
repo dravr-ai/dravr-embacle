@@ -481,8 +481,7 @@ impl AuthHook<Inner> for BearerSessions {
                     .and_then(|h| h.get(AUTHORIZATION))
                     .and_then(Value::as_str)
             })
-            .map(|raw| raw.trim_start_matches("Bearer ").trim())
-            .unwrap_or_default();
+            .map_or_default(|raw| raw.trim_start_matches("Bearer ").trim());
 
         // A revoked or unknown bearer is absent from the map, so both fail the
         // same way and neither says which.

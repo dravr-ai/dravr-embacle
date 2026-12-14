@@ -107,7 +107,7 @@ impl McpClientPool {
                 }
                 declarations.push(FunctionDeclaration::new(
                     name.clone(),
-                    tool.description.map(|d| d.to_string()).unwrap_or_default(),
+                    tool.description.map_or_default(|d| d.to_string()),
                     Some(Value::Object((*tool.input_schema).clone())),
                 ));
                 routing.insert(name, server_idx);

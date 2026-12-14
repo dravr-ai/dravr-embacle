@@ -1,0 +1,61 @@
+{
+  "$comment": "Which work runs in a Claude Code on the web session instead of on the developer's machine. Read by the remote-trigger skill (dravr-savoir platform/skills/remote-trigger/policy.sh).",
+  "pressure": {
+    "load_per_core": 1.5,
+    "swap_used_gb": 12
+  },
+  "forced": [
+    {
+      "match": "cargo clippy",
+      "why": "strict clippy is heavy; the cloud runs it exactly as CI does"
+    }
+  ],
+  "permitted": [
+    {
+      "pattern": "(^|[[:space:]])(\\./)?scripts/ci/pre-push-validate\\.sh$",
+      "why": "the whole satellite gate: locally it compiles only without a recorded cloud CLEAN for HEAD's tree"
+    },
+    { "match": "cargo test", "remote_when_busy": true },
+    { "match": "cargo check", "remote_when_busy": true },
+    { "match": "cargo build", "remote_when_busy": true }
+  ],
+  "prohibited": [
+    { "match": "git push", "why": "outward-facing: a remote runner never publishes" },
+    {
+      "pattern": "(^|[[:space:];&|(])gh[[:space:]]+(release|workflow|pr|issue|api)",
+      "why": "outward-facing GitHub action"
+    },
+    { "pattern": "carnet\\.sh", "why": "outward-facing: writes the tracker" },
+    {
+      "pattern": "\\.envrc|direnv|\\.env([[:space:]]|$)|_SECRET|_TOKEN=",
+      "why": "touches secrets, which would travel into a cloud session"
+    }
+  ],
+  "unlisted": "local",
+  "sessions": {
+    "remote_role": "verify",
+    "rules": [
+      "A cloud session builds and tests the patch prepare sends and answers a VERDICT. It never commits, pushes, releases or writes the tracker."
+    ]
+  },
+  "remote": {
+    "describe": "the dravr-embacle crate",
+    "sources": [
+      "dravr-ai/dravr-embacle",
+      "dravr-ai/dravr-build-config",
+      "dravr-ai/llm-registre"
+    ],
+    "cargo_git_owner": "dravr-ai",
+    "bootstrap": [
+      "git submodule update --init --recursive",
+      "rustup component add clippy rustfmt"
+    ],
+    "run_prefix": "CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_BUILD_WARNINGS=deny",
+    "default_command": "scripts/ci/pre-push-validate.sh",
+    "default_label": "satellite-gate",
+    "patch_command": ".build/validation/satellite-remote-verdict.sh patch",
+    "sent_command": ".build/validation/satellite-remote-verdict.sh sent",
+    "fallback": "push a feature/* or claude/* branch and read its CI",
+    "clean_keep": "target"
+  }
+}

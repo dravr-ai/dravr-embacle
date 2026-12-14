@@ -129,7 +129,7 @@ jobs:
       # llvm-tools provides llvm-nm, used below to read the static archive —
       # macOS's system nm (Xcode) cannot parse object files from Rust 1.98+'s
       # bundled LLVM.
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: llvm-tools
 

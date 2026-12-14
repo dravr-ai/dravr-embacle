@@ -275,8 +275,7 @@ fn append_property_lines(catalog: &mut String, schema: &Value, depth: usize) {
     let required: Vec<&str> = schema
         .get("required")
         .and_then(|r| r.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
-        .unwrap_or_default();
+        .map_or_default(|arr| arr.iter().filter_map(|v| v.as_str()).collect());
 
     let indent = "  ".repeat(depth);
     for (name, prop) in sorted_properties(props_obj) {

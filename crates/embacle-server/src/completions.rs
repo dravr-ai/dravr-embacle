@@ -633,7 +633,7 @@ fn build_response_message(
 
 /// Extract text content from a `MessageContent`, returning an empty string for None
 fn content_as_text(content: Option<&MessageContent>) -> String {
-    content.map(MessageContent::as_text).unwrap_or_default()
+    content.map_or_default(MessageContent::as_text)
 }
 
 /// Parse a `data:` URI into an `ImagePart`

@@ -106,8 +106,7 @@ impl ConfiguredHarnesses {
     pub fn all(&self) -> Vec<Harness> {
         self.0
             .read()
-            .map(|h| h.values().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|h| h.values().cloned().collect())
     }
 
     /// One configured harness by id.

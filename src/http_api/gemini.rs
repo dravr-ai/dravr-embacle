@@ -530,7 +530,7 @@ impl GeminiProvider {
             .as_ref()
             .and_then(|c| c.first())
             .and_then(|c| c.content.as_ref())
-            .map(|c| {
+            .map_or_default(|c| {
                 c.parts
                     .iter()
                     .filter_map(|p| match p {
@@ -545,7 +545,6 @@ impl GeminiProvider {
                     })
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// Convert usage metadata to our token usage format.

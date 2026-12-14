@@ -717,7 +717,7 @@ impl ClaudeCodeRunner {
                     .get("message")
                     .and_then(|m| m.get("content"))
                     .and_then(|c| c.as_array())
-                    .map(|arr| {
+                    .map_or_default(|arr| {
                         arr.iter()
                             .filter(|item| {
                                 item.get("type").and_then(|t| t.as_str()) == Some("text")
@@ -725,8 +725,7 @@ impl ClaudeCodeRunner {
                             .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
                             .collect::<Vec<_>>()
                             .join("")
-                    })
-                    .unwrap_or_default();
+                    });
                 Ok(StreamChunk {
                     delta: text,
                     is_final: false,

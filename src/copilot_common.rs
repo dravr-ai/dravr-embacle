@@ -322,7 +322,7 @@ pub fn render_turn(
         }
     };
 
-    let user_text = last_user.map(|m| m.content.as_str()).unwrap_or_default();
+    let user_text = last_user.map_or_default(|m| m.content.as_str());
 
     // Keep only the most recent turns.
     let truncated_history = if max_history_turns == 0 || history.is_empty() {

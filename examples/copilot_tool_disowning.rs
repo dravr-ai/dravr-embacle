@@ -191,7 +191,7 @@ async fn main() {
             println!("\n--- tool_calls_count: {} ---", resp.tool_calls_count);
             println!(
                 "--- tools called: {:?} ---",
-                called.lock().map(|g| g.clone()).unwrap_or_default()
+                called.lock().map_or_default(|g| g.clone())
             );
             match disowning_phrase(&resp.content) {
                 Some(marker) if resp.tool_calls_count == 0 => println!(

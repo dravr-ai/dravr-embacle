@@ -95,16 +95,13 @@ impl CreateResponse {
                 .filter_map(|item| {
                     item.get("content").map(|c| match c {
                         Value::String(s) => s.clone(),
-                        other => other
-                            .as_array()
-                            .map(|parts| {
-                                parts
-                                    .iter()
-                                    .filter_map(|p| p.get("text").and_then(Value::as_str))
-                                    .collect::<Vec<_>>()
-                                    .join("")
-                            })
-                            .unwrap_or_default(),
+                        other => other.as_array().map_or_default(|parts| {
+                            parts
+                                .iter()
+                                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                                .collect::<Vec<_>>()
+                                .join("")
+                        }),
                     })
                 })
                 .collect::<Vec<_>>()
@@ -253,8 +250,7 @@ impl ResponseStore {
     pub fn session_ids(&self) -> Vec<String> {
         self.sessions
             .read()
-            .map(|s| s.keys().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|s| s.keys().cloned().collect())
     }
 
     /// The responses making up one session, oldest first.
@@ -349,8 +345,7 @@ impl ResponseStore {
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or_default()
+        .map_or_default(|d| d.as_secs())
 }
 
 /// The prefix of every session id this server mints.

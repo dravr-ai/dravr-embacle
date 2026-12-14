@@ -8,7 +8,7 @@
 name = "embacle-mcp"
 version = "0.49.0"
 edition = "2021"
-rust-version = "1.99"
+rust-version = "1.100"
 license = "Apache-2.0"
 description = "MCP server for embacle LLM runners — expose AI CLI tools via Model Context Protocol"
 repository = "https://github.com/dravr-ai/dravr-embacle"
