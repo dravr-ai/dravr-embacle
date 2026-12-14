@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.49.1] — 2026-12-14
+
+### Added
+
+- feat(anthropic): send a JSON-schema response as output_config.format
+
+### Other
+
+- chore(deps): bump dravr-tronc 9.2.0 -> 9.3.0
+- chore(deps): bump dravr-tronc 9.1.0 -> 9.2.0
+- chore(deps): bump dravr-tronc 9.0.0 -> 9.1.0
+
+
 ## [0.49.0] — 2026-12-09
 
 ### Other
