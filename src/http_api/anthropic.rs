@@ -1080,6 +1080,16 @@ struct WireUsage {
     /// `cache_creation_input_tokens` broken down by TTL
     #[serde(rename = "cache_creation", default)]
     cache_creation_by_ttl: Option<WireCacheCreation>,
+    /// `output_tokens` broken down by what the model wrote
+    #[serde(rename = "output_tokens_details", default)]
+    output_details: Option<WireOutputDetails>,
+}
+
+/// `usage.output_tokens_details`: the part of the output spent thinking
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+struct WireOutputDetails {
+    #[serde(rename = "thinking_tokens", default)]
+    thinking: Option<u32>,
 }
 
 /// `usage.cache_creation`: the cache write split by entry lifetime
@@ -1771,6 +1781,11 @@ fn map_stop_reason(reason: &str) -> String {
 /// separate and additive, so the real prompt is the sum of all three. The
 /// same rule as the Claude Code runner, so pricing carves the cached share
 /// back out of one convention whichever path served the turn.
+///
+/// `output_tokens` includes the thinking it details, while
+/// [`TokenUsage::reasoning_tokens`] is counted apart from
+/// `completion_tokens` and priced on top of it, so the thinking part moves out
+/// of the completion count: left in both, it would be billed twice.
 fn gross_usage(usage: WireUsage) -> TokenUsage {
     let prompt = usage
         .input
@@ -1778,9 +1793,15 @@ fn gross_usage(usage: WireUsage) -> TokenUsage {
         .saturating_add(usage.cache_read.unwrap_or(0))
         .saturating_add(usage.cache_creation.unwrap_or(0));
     let output = usage.output.unwrap_or(0);
-    TokenUsage::new(prompt, output, prompt.saturating_add(output))
+    let thinking = usage
+        .output_details
+        .and_then(|details| details.thinking)
+        .map(|thinking| thinking.min(output));
+    let completion = output.saturating_sub(thinking.unwrap_or(0));
+    TokenUsage::new(prompt, completion, prompt.saturating_add(output))
         .with_cache(usage.cache_read, usage.cache_creation)
         .with_cache_write_1h(usage.cache_creation_by_ttl.and_then(|split| split.one_hour))
+        .with_reasoning(thinking)
 }
 
 /// A parsed response as a [`ChatResponse`]
@@ -2297,6 +2318,7 @@ fn overlay_usage(base: Option<WireUsage>, update: WireUsage) -> WireUsage {
         cache_read: update.cache_read.or(base.cache_read),
         cache_creation: update.cache_creation.or(base.cache_creation),
         cache_creation_by_ttl: update.cache_creation_by_ttl.or(base.cache_creation_by_ttl),
+        output_details: update.output_details.or(base.output_details),
     }
 }
 
@@ -3356,6 +3378,24 @@ mod tests {
             serde_json::from_value(json!({"input_tokens": 1, "cache_creation_input_tokens": 50}))
                 .expect("parses"); // Safe: test assertion
         assert_eq!(gross_usage(without_split).cached_write_1h_tokens, None);
+    }
+
+    /// Thinking is part of `output_tokens` on the wire and counted apart from
+    /// the completion here, so the two together still are the billed output.
+    #[test]
+    fn thinking_tokens_leave_the_completion_count_and_keep_the_total() {
+        let start: WireUsage =
+            serde_json::from_value(json!({"input_tokens": 10, "output_tokens": 1}))
+                .expect("parses"); // Safe: test assertion
+        let delta: WireUsage = serde_json::from_value(json!({
+            "output_tokens": 500,
+            "output_tokens_details": {"thinking_tokens": 420}
+        }))
+        .expect("parses"); // Safe: test assertion
+        let usage = gross_usage(overlay_usage(Some(start), delta));
+        assert_eq!(usage.reasoning_tokens, Some(420));
+        assert_eq!(usage.completion_tokens, 80);
+        assert_eq!(usage.total_tokens, 510);
     }
 
     #[test]
