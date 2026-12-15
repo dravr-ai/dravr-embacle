@@ -18,7 +18,8 @@
 //! A prompt token can bill at three rates, so the pricing entry carries the
 //! multipliers rather than a single global discount: fresh input at 1.0×, a
 //! cache *read* at [`ModelPricing::cache_read_multiplier`] (Anthropic 0.10×,
-//! `OpenAI` 0.50×, `Gemini` 0.25×), and a cache *write* at
+//! or 0.05× on Opus 5.5 and Sonnet 5.5; `OpenAI` 0.50×; `Gemini` 0.25×), and a
+//! cache *write* at
 //! [`ModelPricing::cache_write_multiplier`] — which is a **premium** on
 //! Anthropic (1.25×), not a discount. Reasoning tokens bill at the output
 //! rate and are additive to the completion count, because every provider that
@@ -49,8 +50,9 @@ pub const DEFAULT_CACHE_WRITE_RATE: f64 = 1.0;
 /// cache multipliers that turn a raw token count into a billed one.
 ///
 /// Cache economics are per-provider, not universal: Anthropic reads at
-/// 0.10× and *charges a premium* to write at 1.25×, `OpenAI` reads at 0.50×
-/// and does not bill writes separately, `Gemini` reads at 0.25×. A single
+/// 0.10× (0.05× on Opus 5.5 and Sonnet 5.5) and *charges a premium* to write
+/// at 1.25×, `OpenAI` reads at 0.50× and does not bill writes separately,
+/// `Gemini` reads at 0.25×. A single
 /// flat discount mispriced all three, so the rates travel with the model.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct ModelPricing {
@@ -262,10 +264,11 @@ pub const PRICING_TABLE: &[(&str, &str, ModelPricing)] = &[
     ("gemini", "gemini-2.0-flash", ModelPricing::new(0.075, 0.30)),
     // Anthropic Messages API (AnthropicProvider::name() = "anthropic"; pool
     // accounts "anthropic#N" price through pool_family). Cache reads bill at
-    // 0.10x input — 0.05x on Opus 5.5 ($0.20/MTok) — and 5-minute cache
-    // writes at 1.25x. Haiku 5.5 has two rate cards: $0.10/$0.50 for a
-    // prompt of 100K tokens or fewer, $0.50/$2.50 above that. A 1-hour cache
-    // write (ANTHROPIC_PREFIX_CACHE_TTL=1h) bills at 2x input on every model.
+    // 0.10x input — 0.05x on Opus 5.5 ($0.20/MTok) and Sonnet 5.5
+    // ($0.10/MTok) — and 5-minute cache writes at 1.25x. Haiku 5.5 has two
+    // rate cards: $0.10/$0.50 for a prompt of 100K tokens or fewer,
+    // $0.50/$2.50 above that. A 1-hour cache write
+    // (ANTHROPIC_PREFIX_CACHE_TTL=1h) bills at 2x input on every model.
     (
         "anthropic",
         "claude-opus-5-5",
@@ -277,7 +280,7 @@ pub const PRICING_TABLE: &[(&str, &str, ModelPricing)] = &[
         "anthropic",
         "claude-sonnet-5-5",
         ModelPricing::new(2.0, 10.0)
-            .with_cache_rates(0.10, 1.25)
+            .with_cache_rates(0.05, 1.25)
             .with_cache_write_1h_rate(2.0),
     ),
     (
@@ -417,12 +420,12 @@ pub const PRICING_TABLE: &[(&str, &str, ModelPricing)] = &[
     (
         "copilot_headless",
         "claude-sonnet-5.5",
-        ModelPricing::new(2.0, 10.0).with_cache_rates(0.10, 1.25),
+        ModelPricing::new(2.0, 10.0).with_cache_rates(0.05, 1.25),
     ),
     (
         "copilot_headless",
         "claude-sonnet-5-5",
-        ModelPricing::new(2.0, 10.0).with_cache_rates(0.10, 1.25),
+        ModelPricing::new(2.0, 10.0).with_cache_rates(0.05, 1.25),
     ),
     (
         "copilot_headless",
@@ -548,12 +551,12 @@ pub const PRICING_TABLE: &[(&str, &str, ModelPricing)] = &[
     (
         "copilot_sdk",
         "claude-sonnet-5.5",
-        ModelPricing::new(2.0, 10.0).with_cache_rates(0.10, 1.25),
+        ModelPricing::new(2.0, 10.0).with_cache_rates(0.05, 1.25),
     ),
     (
         "copilot_sdk",
         "claude-sonnet-5-5",
-        ModelPricing::new(2.0, 10.0).with_cache_rates(0.10, 1.25),
+        ModelPricing::new(2.0, 10.0).with_cache_rates(0.05, 1.25),
     ),
     (
         "copilot_sdk",
@@ -684,12 +687,12 @@ pub const PRICING_TABLE: &[(&str, &str, ModelPricing)] = &[
     (
         "claude-code",
         "claude-sonnet-5.5",
-        ModelPricing::new(2.0, 10.0).with_cache_rates(0.10, 1.25),
+        ModelPricing::new(2.0, 10.0).with_cache_rates(0.05, 1.25),
     ),
     (
         "claude-code",
         "claude-sonnet-5-5",
-        ModelPricing::new(2.0, 10.0).with_cache_rates(0.10, 1.25),
+        ModelPricing::new(2.0, 10.0).with_cache_rates(0.05, 1.25),
     ),
     (
         "claude-code",

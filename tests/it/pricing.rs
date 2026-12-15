@@ -126,8 +126,8 @@ fn test_every_default_model_has_pricing() {
 // Cache and reasoning accounting
 // ============================================================================
 
-/// A cache *read* on an Anthropic-backed model bills at 0.10x input, not a
-/// flat 0.25x applied to every provider.
+/// A cache *read* on an Anthropic-backed model bills at that model's own rate,
+/// 0.10x input on Opus 4, not a flat 0.25x applied to every provider.
 #[test]
 fn anthropic_cache_read_bills_at_ten_percent() {
     // 1M prompt tokens, all served from cache, no output.
@@ -311,7 +311,7 @@ fn a_stored_override_without_the_one_hour_rate_deserializes() {
 /// million tokens: (model, input, output, cache read, cache write).
 const ANTHROPIC_5_5_RATES: &[(&str, f64, f64, f64, f64)] = &[
     ("claude-haiku-5-5", 0.10, 0.50, 0.01, 0.125),
-    ("claude-sonnet-5-5", 2.0, 10.0, 0.20, 2.50),
+    ("claude-sonnet-5-5", 2.0, 10.0, 0.10, 2.50),
     ("claude-opus-5-5", 4.0, 20.0, 0.20, 5.0),
 ];
 
@@ -467,8 +467,8 @@ const PASS_THROUGH_RUNNERS: [&str; 3] = ["copilot_headless", "copilot_sdk", "cla
 /// Haiku 5.5: $0.10 / $0.50, Anthropic cache multipliers.
 const HAIKU_5_5: (f64, f64, f64, f64) = (0.10, 0.50, 0.10, 1.25);
 
-/// Sonnet 5.5: $2 / $10, Anthropic cache multipliers.
-const SONNET_5_5: (f64, f64, f64, f64) = (2.0, 10.0, 0.10, 1.25);
+/// Sonnet 5.5: $2 / $10, cache reads at 0.05× ($0.10 per million).
+const SONNET_5_5: (f64, f64, f64, f64) = (2.0, 10.0, 0.05, 1.25);
 
 #[test]
 fn haiku_5_5_is_priced_under_every_id_a_runner_reports() {
