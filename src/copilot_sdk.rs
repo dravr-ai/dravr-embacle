@@ -1026,6 +1026,12 @@ while True:
         ChatRequest::new(vec![ChatMessage::new(MessageRole::User, "hello")])
     }
 
+    /// How long a wedged turn waits. The same deadline bounds the stand-in's own
+    /// start, which counts itself only once its interpreter runs, so it leaves
+    /// a loaded machine time to start one.
+    #[cfg(unix)]
+    const WEDGED_DEADLINE: Duration = Duration::from_secs(5);
+
     /// Runs two turns against a runtime that never answers `hang_on`, and
     /// returns how many runtimes the runner started for them.
     #[cfg(unix)]
@@ -1038,8 +1044,8 @@ while True:
             runtime_path: Some(wedged_runtime(dir.path(), hang_on)),
             base_directory: dir.path().to_path_buf(),
             provider,
-            session_timeout: Duration::from_millis(500),
-            prompt_timeout: Duration::from_millis(500),
+            session_timeout: WEDGED_DEADLINE,
+            prompt_timeout: WEDGED_DEADLINE,
             ..CopilotSdkConfig::default()
         });
         for _ in 0..2 {
