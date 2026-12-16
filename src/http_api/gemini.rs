@@ -382,23 +382,42 @@ impl GeminiProvider {
         )
     }
 
-    /// The parts of one non-system message: its text, then one `inlineData`
-    /// part per image a user message carries.
+    /// The parts of one non-system message: its text, then one text part per
+    /// tool call an assistant message made, or one `inlineData` part per image
+    /// a user message carries.
     ///
-    /// An image-only user message sends no text part, since the API rejects
-    /// an empty one.
+    /// An image-only user message and an assistant turn with no text send no
+    /// text part of their own, since the API rejects an empty one. An assistant
+    /// turn left with no part at all, such as one holding only another
+    /// provider's replay blocks, is left out of the request. The calls go as
+    /// text, not as `functionCall` parts: Gemini 3 refuses a replayed
+    /// `functionCall` without the `thoughtSignature` it came with, which no
+    /// [`ToolCallRequest`] carries. Dropped, the model sees results it never
+    /// asked for and asks again.
     fn message_parts(message: &ChatMessage) -> Vec<ContentPart> {
         let images = message
             .images
             .as_deref()
             .filter(|_| message.role == MessageRole::User)
             .unwrap_or_default();
-        let mut parts = Vec::with_capacity(1 + images.len());
-        if images.is_empty() || !message.content.is_empty() {
+        let calls = message
+            .tool_calls
+            .as_deref()
+            .filter(|_| message.role == MessageRole::Assistant)
+            .unwrap_or_default();
+        let mut parts = Vec::with_capacity(1 + images.len() + calls.len());
+        let textless_turn = !images.is_empty() || message.role == MessageRole::Assistant;
+        if !message.content.is_empty() || !textless_turn {
             parts.push(ContentPart::Text {
                 text: message.content.clone(),
             });
         }
+        parts.extend(calls.iter().map(|call| ContentPart::Text {
+            text: format!(
+                "Called tool {} with {}.",
+                call.function_name, call.arguments
+            ),
+        }));
         parts.extend(images.iter().map(|image| ContentPart::InlineData {
             inline_data: GeminiBlob {
                 mime_type: image.mime_type.clone(),
@@ -420,10 +439,13 @@ impl GeminiProvider {
         for message in messages {
             if message.role == MessageRole::System {
                 system_texts.push(message.content.clone());
-            } else {
+                continue;
+            }
+            let parts = Self::message_parts(message);
+            if !parts.is_empty() {
                 contents.push(GeminiContent {
                     role: Some(Self::convert_role(message.role).to_owned()),
-                    parts: Self::message_parts(message),
+                    parts,
                 });
             }
         }
@@ -930,6 +952,51 @@ mod tests {
                 {"inlineData": {"mimeType": "image/png", "data": "aGVsbG8="}}
             ])
         );
+    }
+
+    /// A turn that only called tools keeps its calls in the history, with
+    /// their arguments, and sends no empty text part.
+    #[test]
+    fn an_assistant_turn_keeps_the_tool_calls_it_made() {
+        let mut silent = ChatMessage::assistant("");
+        silent.tool_calls = Some(vec![ToolCallRequest {
+            id: "call_1".to_owned(),
+            function_name: "get_activities".to_owned(),
+            arguments: serde_json::json!({"limit": 5}),
+        }]);
+        let mut spoken = silent.clone();
+        "Let me look.".clone_into(&mut spoken.content);
+        let (contents, _) = GeminiProvider::convert_messages(&[
+            ChatMessage::user("my rides?"),
+            silent,
+            ChatMessage::tool("get_activities", "call_1", "5 rides"),
+            spoken,
+        ]);
+        let json = serde_json::to_value(&contents).expect("serialises"); // Safe: test assertion
+        let call = serde_json::json!({"text": "Called tool get_activities with {\"limit\":5}."});
+        assert_eq!(
+            json[1],
+            serde_json::json!({"role": "model", "parts": [call]})
+        );
+        assert_eq!(
+            json[3]["parts"],
+            serde_json::json!([{"text": "Let me look."}, call])
+        );
+    }
+
+    /// An assistant turn with nothing Gemini can read is left out: an empty
+    /// text part would get the whole request refused.
+    #[test]
+    fn an_assistant_turn_with_only_replay_blocks_is_left_out() {
+        let searched = ChatMessage::assistant("")
+            .with_replay_blocks(vec![serde_json::json!({"type": "server_tool_use"})]);
+        let (contents, _) = GeminiProvider::convert_messages(&[
+            ChatMessage::user("my rides?"),
+            searched,
+            ChatMessage::user("5 rides"),
+        ]);
+        let roles: Vec<Option<&str>> = contents.iter().map(|c| c.role.as_deref()).collect();
+        assert_eq!(roles, vec![Some("user"), Some("user")]);
     }
 
     #[test]
