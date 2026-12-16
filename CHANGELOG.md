@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.0] — 2026-12-16
+
+### Added
+
+- feat(fallback): a spent account keeps the reset date it states
+
+
 ## [0.49.2] — 2026-12-16
 
 ### Added
