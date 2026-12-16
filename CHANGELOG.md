@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.49.2] — 2026-12-16
+
+### Added
+
+- feat(ci): clippy and the tests stand on a cloud or branch-CI proof
+
+### Fixed
+
+- fix(gemini): a replayed turn keeps the tool calls it made
+- fix(anthropic): report thinking tokens apart from the completion
+- fix(pricing): Sonnet 5.5 cache reads bill at 0.05x input
+
+### Other
+
+- test(copilot-sdk): give the wedged runtime time to start
+- chore(deps): bump dravr-tronc 9.4.0 -> 9.5.0
+- chore(deps): bump dravr-tronc 9.3.0 -> 9.4.0
+
+
 ## [0.49.1] — 2026-12-14
 
 ### Added
