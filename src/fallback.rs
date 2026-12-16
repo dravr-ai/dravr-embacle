@@ -69,12 +69,13 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use tokio::time;
 use tracing::{info, warn};
 
+use crate::quota_refusal::AccountRefusal;
 use crate::types::{
     ChatRequest, ChatResponse, ChatStream, ErrorKind, LlmCapabilities, LlmProvider, RunnerError,
     ToolStream,
@@ -487,9 +488,12 @@ impl FallbackProvider {
     /// refusal is a round-trip paid before the next tier is reached. With a
     /// cooldown the chain goes straight to the next tier for that long, then
     /// asks the refused one again — a reset is discovered by asking, which
-    /// costs one refusal per cooldown rather than one per turn, and needs no
-    /// parsing of a reset time out of vendor prose. The last tier is never
-    /// passed over: a chain with nowhere else to go asks it and returns its
+    /// costs one refusal per cooldown rather than one per turn. A refusal that
+    /// states its own reset is passed over until then instead, for at most
+    /// [`MAX_STATED_COOLDOWN`](crate::quota_refusal::MAX_STATED_COOLDOWN),
+    /// shorter or longer than what is set here. [`Duration::ZERO`] turns the
+    /// cooldown off, stated resets included. The last tier is never passed
+    /// over: a chain with nowhere else to go asks it and returns its
     /// answer. Default: the book's [`QuotaCooldowns::duration`] — 15 minutes
     /// for the private book a chain starts with. Set here, it overrides the
     /// book's duration for the refusals this chain records.
@@ -522,13 +526,18 @@ impl FallbackProvider {
         self.cooldowns.is_cooling(self.providers[position].name())
     }
 
-    /// Note a quota refusal from `position`: pass it over for the cooldown,
-    /// whose length is returned for the line that reports the refusal.
-    fn start_cooldown(&self, position: usize) -> Duration {
+    /// Note `refusal`, a quota refusal from `position`: pass it over until the
+    /// reset it states, else for the cooldown. The length is returned for the
+    /// line that reports the refusal.
+    fn start_cooldown(&self, position: usize, refusal: &RunnerError) -> Duration {
         let name = self.providers[position].name();
-        let duration = self
+        let unstated = self
             .quota_cooldown
             .unwrap_or_else(|| self.cooldowns.duration());
+        let now = SystemTime::now();
+        let duration = AccountRefusal::read(&refusal.message, now)
+            .filter(|_| !unstated.is_zero())
+            .map_or(unstated, |account| account.cooldown(now, unstated));
         self.cooldowns.start_for(name, duration);
         duration
     }
@@ -709,7 +718,7 @@ impl FallbackProvider {
                 }
                 Err(err) if has_successor => {
                     let cooldown_secs = if err.kind == ErrorKind::RateLimit {
-                        self.start_cooldown(position).as_secs()
+                        self.start_cooldown(position, &err).as_secs()
                     } else {
                         0
                     };
@@ -730,7 +739,7 @@ impl FallbackProvider {
                 }
                 Err(err) => {
                     let cooldown_secs = if err.kind == ErrorKind::RateLimit {
-                        self.start_cooldown(position).as_secs()
+                        self.start_cooldown(position, &err).as_secs()
                     } else {
                         0
                     };
@@ -1361,6 +1370,71 @@ mod tests {
         book.start("anthropic");
         assert!(!book.is_cooling("anthropic"));
         assert!(book.remaining("anthropic").is_none());
+    }
+
+    /// A weekly limit that names its hour is passed over past the default
+    /// window; a spent credit, which names none, keeps the default.
+    #[tokio::test]
+    async fn a_refusal_that_states_its_reset_cools_until_then() {
+        // An hour still ahead whenever the test runs.
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .expect("after 1970"); // Safe: test assertion
+        let morning = now.as_secs() / 3_600 % 24 < 12;
+        let hour = if morning { "12pm" } else { "12am" };
+        let limit = format!("You've hit your weekly limit · resets {hour} (UTC)");
+        let out =
+            TestProvider::with_responses("out", vec![Err(RunnerError::rate_limit("out", limit))]);
+        let spent = TestProvider::with_responses(
+            "spent",
+            vec![Err(RunnerError::rate_limit(
+                "spent",
+                "Your credit balance is too low to access the Anthropic API.",
+            ))],
+        );
+        let answers = TestProvider::ok("answers", "served");
+        let default = Duration::from_millis(1);
+        let chain = FallbackProvider::new(vec![Box::new(out), Box::new(spent), Box::new(answers)])
+            .expect("non-empty") // Safe: test assertion
+            .with_quota_cooldown(default);
+
+        chain
+            .complete(&ChatRequest::new(vec![ChatMessage::user("hi")]))
+            .await
+            .expect("the last tier serves"); // Safe: test assertion
+
+        assert!(
+            chain.cooldowns().remaining("out") > Some(Duration::from_secs(30)),
+            "passed over until the stated reset, not for the 1 ms default"
+        );
+        assert!(
+            chain
+                .cooldowns()
+                .remaining("spent")
+                .is_none_or(|left| left <= default),
+            "no stated reset: the default window"
+        );
+    }
+
+    /// A chain built to ask every tier on every turn keeps doing so.
+    #[tokio::test]
+    async fn a_zero_cooldown_ignores_a_stated_reset() {
+        let out = TestProvider::with_responses(
+            "out",
+            vec![Err(RunnerError::rate_limit(
+                "out",
+                "You've hit your weekly limit · resets 12am (UTC)",
+            ))],
+        );
+        let answers = TestProvider::ok("answers", "served");
+        let chain = FallbackProvider::new(vec![Box::new(out), Box::new(answers)])
+            .expect("non-empty") // Safe: test assertion
+            .with_quota_cooldown(Duration::ZERO);
+        chain
+            .complete(&ChatRequest::new(vec![ChatMessage::user("hi")]))
+            .await
+            .expect("the last tier serves"); // Safe: test assertion
+        assert!(!chain.cooldowns().is_cooling("out"));
     }
 
     #[tokio::test]

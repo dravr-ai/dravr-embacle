@@ -115,6 +115,8 @@ pub mod quota;
 /// HTTP quota checkers: the real Anthropic budget, and the GitHub headroom proxy.
 #[cfg(feature = "quota-http")]
 pub mod quota_http;
+/// What a quota refusal says about the account: why it is out, and until when.
+pub mod quota_refusal;
 /// Where routing state lives, behind a trait so a shared store is a plugin.
 pub mod quota_store;
 /// Routing state shared through Redis across every instance spending one account.

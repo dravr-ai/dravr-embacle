@@ -81,10 +81,13 @@ jobs:
       # one to prove the outage path), so the binary must be on PATH. It is
       # copied out of the official image rather than installed with apt: on
       # 2026-11-11 the runners could not resolve any Ubuntu archive host for
-      # two hours, and every run of this job failed before a test ran.
+      # two hours, and every run of this job failed before a test ran. The
+      # image comes from AWS's mirror of the Docker official images: Docker
+      # Hub limits anonymous pulls per address, the runners share theirs, and
+      # on 2026-12-16 it refused two runs in a row (429).
       - name: Shared quota store tests (Redis)
         run: |
-          docker create --name redis-bin redis:8.0-bookworm
+          docker create --name redis-bin public.ecr.aws/docker/library/redis:8.0-bookworm
           sudo docker cp redis-bin:/usr/local/bin/redis-server /usr/local/bin/redis-server
           docker rm redis-bin
           redis-server --version
@@ -198,8 +201,10 @@ jobs:
             echo "pull failed on attempt $attempt; retrying in 10s..."
             sleep 10
           done
-          # num_thread 4 uses every vCPU of the standard runner.
-          printf 'FROM %s\nPARAMETER num_thread 4\nPARAMETER num_ctx 32768\n' "$E2E_MODEL_TAG" \
+          # num_thread 4 uses every vCPU of the standard runner. Temperature 0
+          # because the default 0.8 draws a new answer each run, and some of
+          # them are empty where the tool test needs a call (2026-12-16).
+          printf 'FROM %s\nPARAMETER num_thread 4\nPARAMETER num_ctx 32768\nPARAMETER temperature 0\n' "$E2E_MODEL_TAG" \
             > "$RUNNER_TEMP/Modelfile"
           ollama create "$E2E_MODEL" -f "$RUNNER_TEMP/Modelfile"
           ollama list

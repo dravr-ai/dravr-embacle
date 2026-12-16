@@ -218,7 +218,7 @@ fn parse_offset(raw: &str) -> Option<i64> {
 /// Days since 1970-01-01 for a civil date (Howard Hinnant's `days_from_civil`).
 ///
 /// Exact for the whole proleptic Gregorian calendar, leap years included.
-const fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub(crate) const fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
